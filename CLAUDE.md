@@ -1,3 +1,7 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 # gstack development
 
 ## Commands
@@ -18,6 +22,12 @@ bun run dev:skill    # watch mode: auto-regen + validate on change
 bun run eval:list    # list all eval runs from ~/.gstack-dev/evals/
 bun run eval:compare # compare two eval runs (auto-picks most recent)
 bun run eval:summary # aggregate stats across all eval runs
+```
+
+To run a single test file:
+```bash
+bun test browse/test/snapshot.test.ts       # single free test
+EVALS=1 bun test test/skill-e2e-review.test.ts  # single E2E eval (paid)
 ```
 
 `test:evals` requires `ANTHROPIC_API_KEY`. Codex E2E tests (`test/codex-e2e.test.ts`)
@@ -81,6 +91,32 @@ gstack/
 ├── ETHOS.md         # Builder philosophy (Boil the Lake, Search Before Building)
 └── package.json     # Build scripts for browse
 ```
+
+## Architecture overview
+
+gstack has three interconnected systems:
+
+**1. Browse — headless browser daemon.** A long-lived Chromium process managed by
+a Bun HTTP server. CLI (`browse/src/cli.ts`) is a thin HTTP client that auto-starts
+the server on first use. Commands are defined in `browse/src/commands.ts` (single
+source of truth, three categories: READ/WRITE/META). Pages are represented via an
+accessibility-tree ref system (`@1`, `@2`, etc.) instead of DOM selectors, avoiding
+CSP/hydration/shadow DOM issues. First call ~3s (cold start), subsequent calls ~100-200ms.
+
+**2. Skill templates — prompt generation pipeline.** Each skill is a directory with
+`SKILL.md.tmpl` → (gen-skill-docs.ts) → `SKILL.md`. The generator resolves
+`{{placeholders}}` from source code: `{{COMMAND_REFERENCE}}` from commands.ts,
+`{{SNAPSHOT_FLAGS}}` from snapshot.ts, `{{PREAMBLE}}` (update checks, session tracking,
+contributor mode), `{{BROWSE_SETUP}}`, `{{QA_METHODOLOGY}}`, `{{BASE_BRANCH_DETECT}}`,
+`{{TEST_BOOTSTRAP}}`, etc. Templates are prompts read by Claude, not scripts — each
+bash block runs in a separate shell, so state is carried in prose, not variables.
+
+**3. Eval infrastructure — three-tier testing.** Tier 1: free static validation
+(`skill-validation.test.ts`, `gen-skill-docs.test.ts`). Tier 2: E2E tests that
+spawn `claude -p` subprocesses via `session-runner.ts`, streaming NDJSON for real-time
+progress. Tier 3: LLM-as-judge quality evals. Diff-based selection via `touchfiles.ts`
+maps test names to file dependency globs; changes to global touchfiles trigger all tests.
+Results persist to `~/.gstack-dev/evals/` with auto-comparison.
 
 ## SKILL.md workflow
 
